@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Artileri Tank – Duel Berdua</title>
+<meta name="claude:search" content="Game duel dua pemain bergiliran di satu layar. Dua tank saling tembak di antara bukit yang bisa hancur. Atur sudut dan kekuatan tembakan, perhitungkan angin, lalu lihat ledakan dengan api, asap, dan layar bergetar. Mirip game klasik Worms atau Scorched Earth. Bisa dimainkan di HP atau laptop.">
+<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#EDEAF7;--ink:#1B1838;--btn:#fff;--turn:#FF5D73;--font:"Chakra Petch","Trebuchet MS",system-ui,sans-serif;
+box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#100E24;--ink:#EDEAF7;--btn:#221F45}}
+:root[data-theme="dark"]{--bg:#100E24;--ink:#EDEAF7;--btn:#221F45}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;margin:0;background:var(--bg);color:var(--ink);font-family:var(--font);overflow:hidden;user-select:none;-webkit-user-select:none}
+body{display:flex;flex-direction:column;gap:8px;padding:8px}
+#stage{flex:1;min-height:0;display:flex;align-items:center;justify-content:center}
+canvas{max-width:100%;max-height:100%;aspect-ratio:16/9;border-radius:14px;touch-action:none;display:block}
+#ctl{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;max-width:960px;width:100%;margin:0 auto}
+#ctl button{font-family:var(--font);font-size:16px;font-weight:700;padding:14px 4px;border-radius:12px;border:2px solid var(--turn);background:var(--btn);color:var(--ink);cursor:pointer;touch-action:manipulation}
+#ctl button:active{transform:scale(.96)}
+#ctl #fire{grid-column:1/-1;background:var(--turn);color:#fff;font-size:20px;border:0}
+#ctl button:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
+#ov{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(16,14,36,.75);z-index:9;padding:20px}
+#ov[hidden]{display:none}
+.card{background:var(--btn);color:var(--ink);border-radius:20px;padding:24px;max-width:400px;width:100%;text-align:center}
+.card h1{margin:0 0 10px;font-size:30px}
+.card p{margin:0 0 10px;font-size:15px;line-height:1.5;font-weight:600}
+.card button{font-family:var(--font);font-size:20px;font-weight:700;border:0;border-radius:12px;padding:12px 28px;background:var(--ink);color:var(--bg);cursor:pointer;margin-top:6px}
+</style>
+</head>
+<body>
+<div id="stage"><canvas id="c"></canvas></div>
+<div id="ctl">
+  <button data-a="al">◀ Sudut</button><button data-a="ar">Sudut ▶</button>
+  <button data-a="pd">Daya −</button><button data-a="pu">Daya +</button>
+  <button id="fire">TEMBAK 💥</button>
+</div>
+<div id="ov"><div class="card" id="card"></div></div>
+<script>
+(function(){
+var W=960,H=540,dpr=Math.min(2,window.devicePixelRatio||1);
+var cv=document.getElementById('c'),ctx=cv.getContext('2d');
+cv.width=W*dpr;cv.height=H*dpr;
+var ov=document.getElementById('ov'),card=document.getElementById('card');
+var COL=['#FF5D73','#5CC8FF'];
+var ground,tanks,turn,st,wind,proj,parts=[],texts=[],shake=0,flash=0,wait=0,tm=0;
+var stars=[],i;for(i=0;i<80;i++)stars.push({x:Math.random()*W,y:Math.random()*260,p:Math.random()*6});
+var sky=ctx.createLinearGradient(0,0,0,H);sky.addColorStop(0,'#1d1450');sky.addColorStop(.5,'#8a3a7a');sky.addColorStop(.8,'#ff8a5c');sky.addColorStop(1,'#ffc77a');
+var ac;
+function snd(k){try{ac=ac||new(window.AudioContext||window.webkitAudioContext)();var n=ac.sampleRate*(k?.5:.12),b=ac.createBuffer(1,n,ac.sampleRate),d=b.getChannelData(0);for(var j=0;j<n;j++)d[j]=(Math.random()*2-1)*Math.pow(1-j/n,k?2.5:3);var s=ac.createBufferSource();s.buffer=b;var f=ac.createBiquadFilter();f.type='lowpass';f.frequency.value=k?500:1800;var g=ac.createGain();g.gain.value=.5;s.connect(f);f.connect(g);g.connect(ac.destination);s.start();}catch(e){}}
+function mtn(off,amp,y0,col){ctx.fillStyle=col;ctx.beginPath();ctx.moveTo(0,H);for(var x=0;x<=W;x+=12)ctx.lineTo(x,y0-Math.abs(Math.sin(x*.006+off))*amp-Math.sin(x*.02+off)*10);ctx.lineTo(W,H);ctx.fill();}
+function newGame(){
+  var p1=Math.random()*6,p2=Math.random()*6;ground=new Float32Array(W);
+  for(var x=0;x<W;x++)ground[x]=H*.64+Math.sin(x*.006+p1)*50+Math.sin(x*.015+p2)*22+Math.sin(x*.034)*8;
+  tanks=[{x:110,hp:100,a:55,p:60,y:0},{x:W-110,hp:100,a:125,p:60,y:0}];
+  tanks.forEach(function(t){t.y=ground[t.x|0];});
+  parts=[];texts=[];proj=null;turn=Math.random()<.5?0:1;wind=Math.round(Math.random()*8-4);st='aim';ui();
+}
+function ui(){document.documentElement.style.setProperty('--turn',COL[turn]);}
+function start(){ov.hidden=true;newGame();}
+function showStart(){card.innerHTML='<h1>Artileri Tank</h1><p>Dua tank, satu bukit. Bergiliran atur sudut dan daya, lalu tembak. Perhatikan angin di atas layar. Yang HP-nya habis kalah.</p><p>HP: tombol di bawah layar. Laptop: panah kiri/kanan untuk sudut, atas/bawah untuk daya, spasi untuk tembak.</p><button id="go">Mulai duel</button>';document.getElementById('go').onclick=start;ov.hidden=false;}
+function tip(t){var r=t.a*Math.PI/180;return{x:t.x+Math.cos(r)*24,y:t.y-12-Math.sin(r)*24,c:Math.cos(r),s:Math.sin(r)};}
+function fire(){
+  if(st!=='aim')return;var t=tanks[turn],q=tip(t),sp=t.p*.115;
+  proj={x:q.x,y:q.y,vx:q.c*sp,vy:-q.s*sp};st='fly';snd(0);shake=4;
+  for(var j=0;j<10;j++)parts.push({x:q.x,y:q.y,vx:q.c*3+Math.random()*2-1,vy:-q.s*3+Math.random()*2-1,l:20,m:20,k:'smoke',z:5});
+}
+function boom(x,y,r){
+  var xi=Math.round(x),dx,dy;
+  for(dx=-r;dx<=r;dx++){var gx=xi+dx;if(gx<0||gx>=W)continue;dy=Math.sqrt(r*r-dx*dx);if(ground[gx]<y+dy&&ground[gx]>y-dy)ground[gx]=y+dy;}
+  for(var j=0;j<45;j++){var a=Math.random()*6.28,s=Math.random()*5;parts.push({x:x,y:y,vx:Math.cos(a)*s,vy:Math.sin(a)*s-1,l:30+Math.random()*20,m:50,k:'fire',z:6+Math.random()*10});}
+  for(j=0;j<22;j++)parts.push({x:x,y:y,vx:Math.random()*4-2,vy:-Math.random()*2,l:60+Math.random()*40,m:100,k:'smoke',z:10+Math.random()*12});
+  for(j=0;j<26;j++){var b=Math.random()*6.28,v=2+Math.random()*6;parts.push({x:x,y:y,vx:Math.cos(b)*v,vy:Math.sin(b)*v-3,l:50,m:50,k:'dirt',z:2+Math.random()*3});}
+  shake=16;flash=.55;snd(1);
+  tanks.forEach(function(t,n){var d=Math.hypot(t.x-x,t.y-12-y);if(d<r+16){var dm=Math.round(55*(1-d/(r+16)))+5;t.hp=Math.max(0,t.hp-dm);texts.push({x:t.x,y:t.y-40,t:'-'+dm,l:70,c:COL[n]});}});
+  if(tanks[0].hp<=0||tanks[1].hp<=0){st='over';var loser=tanks[0].hp<=0?0:1,lt=tanks[loser];for(j=0;j<3;j++)boom2(lt.x+(j-1)*14,lt.y-10);setTimeout(over,1500);}
+  else{st='wait';wait=55;}
+}
+function boom2(x,y){for(var j=0;j<30;j++){var a=Math.random()*6.28,s=Math.random()*6;parts.push({x:x,y:y,vx:Math.cos(a)*s,vy:Math.sin(a)*s-1,l:40,m:60,k:'fire',z:8+Math.random()*10});}}
+function over(){var w=tanks[0].hp<=0?2:1;card.innerHTML='<h1 style="color:'+COL[w-1]+'">Pemain '+w+' menang!</h1><p>Tank lawan sudah jadi rongsokan. Mau balas dendam?</p><button id="go">Main lagi</button>';document.getElementById('go').onclick=start;ov.hidden=false;}
+function step(){
+  tm++;
+  tanks.forEach(function(t){var g=ground[Math.max(0,Math.min(W-1,t.x|0))];if(t.y<g)t.y=Math.min(g,t.y+3);else t.y=g;if(t.hp>0&&t.hp<40&&Math.random()<.12)parts.push({x:t.x,y:t.y-14,vx:Math.random()-.5,vy:-1,l:40,m:40,k:'smoke',z:5});});
+  if(st==='fly'){
+    proj.vx+=wind*.004;proj.vy+=.18;proj.x+=proj.vx;proj.y+=proj.vy;
+    parts.push({x:proj.x,y:proj.y,vx:0,vy:0,l:16,m:16,k:'trail',z:4});
+    var px=proj.x,py=proj.y;
+    if(px<-20||px>W+20||py>H+20){st='wait';wait=40;proj=null;}
+    else if(px>=0&&px<W&&py>=ground[px|0]){var e=proj;proj=null;boom(e.x,e.y,40);}
+    else{for(var n=0;n<2;n++){var t=tanks[n];if(t.hp>0&&Math.hypot(t.x-px,t.y-12-py)<16){var e2=proj;proj=null;boom(e2.x,e2.y,40);break;}}}
+  }
+  if(st==='wait'&&--wait<=0){turn^=1;wind=Math.round(Math.random()*8-4);st='aim';ui();}
+  parts.forEach(function(p){p.x+=p.vx;p.y+=p.vy;p.l--;if(p.k==='dirt')p.vy+=.25;else if(p.k==='smoke'){p.vy-=.02;p.z+=.15;}else if(p.k==='fire')p.vy-=.03;});
+  parts=parts.filter(function(p){return p.l>0;});
+  texts.forEach(function(t){t.y-=.6;t.l--;});texts=texts.filter(function(t){return t.l>0;});
+  shake*=.9;flash*=.88;
+}
+function tankDraw(t,n){
+  if(t.hp<=0)return;var gx=Math.max(8,Math.min(W-9,t.x|0)),sl=Math.atan2(ground[gx+8]-ground[gx-8],16);
+  ctx.save();ctx.translate(t.x,t.y);ctx.rotate(sl);
+  ctx.fillStyle='#14102b';rr(-19,-7,38,9,4);ctx.fill();
+  ctx.fillStyle=COL[n];rr(-15,-15,30,10,4);ctx.fill();
+  ctx.fillStyle='rgba(255,255,255,.28)';rr(-13,-14,26,3,2);ctx.fill();
+  ctx.restore();
+  ctx.fillStyle=COL[n];ctx.beginPath();ctx.arc(t.x,t.y-13,8,Math.PI,0);ctx.fill();
+  var q=tip(t);ctx.strokeStyle='#14102b';ctx.lineWidth=6;ctx.lineCap='round';ctx.beginPath();ctx.moveTo(t.x,t.y-13);ctx.lineTo(q.x,q.y);ctx.stroke();
+  ctx.strokeStyle=COL[n];ctx.lineWidth=3;ctx.stroke();
+  if(st==='aim'&&turn===n){
+    ctx.setLineDash([3,7]);ctx.strokeStyle='rgba(255,255,255,.7)';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(q.x,q.y);ctx.lineTo(q.x+q.c*t.p*1.1,q.y-q.s*t.p*1.1);ctx.stroke();ctx.setLineDash([]);
+    ctx.font='700 14px Chakra Petch,sans-serif';ctx.textAlign='center';ctx.fillStyle='#fff';ctx.fillText(t.a+'°  ·  '+t.p,t.x,t.y-44-Math.sin(tm*.1)*3);
+    ctx.fillStyle=COL[n];ctx.beginPath();ctx.moveTo(t.x-6,t.y-64);ctx.lineTo(t.x+6,t.y-64);ctx.lineTo(t.x,t.y-56);ctx.fill();
+  }
+}
+function rr(x,y,w,h,r){ctx.beginPath();ctx.moveTo(x+r,y);ctx.arcTo(x+w,y,x+w,y+h,r);ctx.arcTo(x+w,y+h,x,y+h,r);ctx.arcTo(x,y+h,x,y,r);ctx.arcTo(x,y,x+w,y,r);ctx.closePath();}
+function draw(){
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+  ctx.fillStyle=sky;ctx.fillRect(0,0,W,H);
+  stars.forEach(function(s){ctx.fillStyle='rgba(255,255,255,'+(.35+.35*Math.sin(tm*.03+s.p))+')';ctx.fillRect(s.x,s.y,2,2);});
+  var sg=ctx.createRadialGradient(690,230,10,690,230,130);sg.addColorStop(0,'rgba(255,240,180,1)');sg.addColorStop(.35,'rgba(255,170,90,.7)');sg.addColorStop(1,'rgba(255,140,90,0)');ctx.fillStyle=sg;ctx.fillRect(540,80,300,300);
+  mtn(1,70,400,'#5b2f73');mtn(3,50,440,'#3c2358');
+  ctx.save();ctx.translate((Math.random()-.5)*shake,(Math.random()-.5)*shake);
+  var gg=ctx.createLinearGradient(0,250,0,H);gg.addColorStop(0,'#3f7a55');gg.addColorStop(.35,'#2a4a4a');gg.addColorStop(1,'#1a1838');
+  ctx.fillStyle=gg;ctx.beginPath();ctx.moveTo(0,H);for(var x=0;x<W;x+=2)ctx.lineTo(x,ground[x]);ctx.lineTo(W,H);ctx.fill();
+  ctx.strokeStyle='#9be26f';ctx.lineWidth=4;ctx.lineJoin='round';ctx.beginPath();ctx.moveTo(0,ground[0]);for(x=2;x<W;x+=2)ctx.lineTo(x,ground[x]);ctx.stroke();
+  tanks.forEach(tankDraw);
+  if(proj){ctx.fillStyle='#fff';ctx.beginPath();ctx.arc(proj.x,proj.y,5,0,6.3);ctx.fill();ctx.fillStyle='rgba(255,220,120,.5)';ctx.beginPath();ctx.arc(proj.x,proj.y,10,0,6.3);ctx.fill();}
+  parts.forEach(function(p){var f=p.l/p.m;
+    if(p.k==='fire'){ctx.fillStyle='rgba(255,'+Math.round(80+170*f)+','+Math.round(40*f)+','+f+')';}
+    else if(p.k==='smoke'){ctx.fillStyle='rgba(40,34,60,'+(f*.5)+')';}
+    else if(p.k==='dirt'){ctx.fillStyle='rgba(90,70,60,'+f+')';}
+    else{ctx.fillStyle='rgba(255,230,150,'+(f*.8)+')';}
+    ctx.beginPath();ctx.arc(p.x,p.y,p.k==='fire'?p.z*f+1:p.z,0,6.3);ctx.fill();});
+  texts.forEach(function(t){ctx.font='700 22px Chakra Petch,sans-serif';ctx.textAlign='center';ctx.fillStyle=t.c;ctx.globalAlpha=Math.min(1,t.l/30);ctx.fillText(t.t,t.x,t.y);ctx.globalAlpha=1;});
+  ctx.restore();
+  if(flash>.02){ctx.fillStyle='rgba(255,240,200,'+flash+')';ctx.fillRect(0,0,W,H);}
+  hud();
+}
+function hud(){
+  [0,1].forEach(function(n){
+    var t=tanks[n],x=n?W-300-16:16;
+    ctx.fillStyle='rgba(16,14,36,.6)';rr(x,12,300,30,10);ctx.fill();
+    ctx.fillStyle=COL[n];rr(x+4,16,Math.max(0,292*t.hp/100),22,8);ctx.fill();
+    ctx.font='700 15px Chakra Petch,sans-serif';ctx.textAlign=n?'right':'left';ctx.fillStyle='#14102b';
+    ctx.fillText('P'+(n+1)+'  '+t.hp,n?x+292:x+12,32);
+  });
+  ctx.textAlign='center';ctx.font='700 16px Chakra Petch,sans-serif';ctx.fillStyle='rgba(255,255,255,.95)';
+  var ar=wind===0?'tenang':(wind>0?'▶ ':'◀ ')+Math.abs(wind);ctx.fillText('Angin '+ar,W/2,32);
+  if(st==='aim'){ctx.fillStyle=COL[turn];ctx.font='700 18px Chakra Petch,sans-serif';ctx.fillText('Giliran Pemain '+(turn+1),W/2,62);}
+}
+var last=0,acc=0;
+function loop(ts){var dt=Math.min(.1,(ts-last)/1000||0);last=ts;acc+=dt;while(acc>=1/60){if(tanks)step();acc-=1/60;}if(tanks)draw();requestAnimationFrame(loop);}
+function adj(a){if(st!=='aim')return;var t=tanks[turn];
+  if(a==='al')t.a=Math.min(180,t.a+1);else if(a==='ar')t.a=Math.max(0,t.a-1);
+  else if(a==='pu')t.p=Math.min(100,t.p+1);else if(a==='pd')t.p=Math.max(10,t.p-1);}
+document.querySelectorAll('#ctl [data-a]').forEach(function(b){
+  var iv;function stop(){clearInterval(iv);}
+  b.addEventListener('pointerdown',function(e){e.preventDefault();adj(b.dataset.a);iv=setInterval(function(){adj(b.dataset.a);},45);});
+  ['pointerup','pointerleave','pointercancel'].forEach(function(ev){b.addEventListener(ev,stop);});
+});
+document.getElementById('fire').addEventListener('pointerdown',function(e){e.preventDefault();fire();});
+document.addEventListener('keydown',function(e){
+  var m={ArrowLeft:'al',ArrowRight:'ar',ArrowUp:'pu',ArrowDown:'pd'};
+  if(m[e.key]){e.preventDefault();adj(m[e.key]);}else if(e.key===' '||e.key==='Enter'){if(ov.hidden){e.preventDefault();fire();}}
+});
+showStart();requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
